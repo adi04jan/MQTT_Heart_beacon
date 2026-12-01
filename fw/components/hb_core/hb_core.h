@@ -17,6 +17,10 @@
 #define HB_BTN_GRACE_MS 300000      // no schedule SLEEP within 5 min of a button wake or gesture
 #define HB_NAP_CHECKIN_MS 10000     // a NAP timer wake stays this long once its link is up (queued hearts arrive)
 #define HB_NAP_LINK_MS 45000        // and waits at most this long for the link (scan + TLS + CONNACK)
+#ifndef HB_CHECKIN_S                // the bench build (HB_BENCH_FAST_CHECKIN) overrides both
+#define HB_CHECKIN_S 3600           // a SLEEP longer than this wakes hourly for a new config and the clock
+#define HB_CHECKIN_SLACK_S 120      // a timer wake this close to wake_at is the real wake, not a check-in
+#endif
 #define HB_SEEN 16                  // `show` ids remembered for dedupe (PROTOCOL.md 3: ring of 16)
 #define HB_OUTBOX 4                 // moods waiting for an ack; a fifth drops the oldest
 #define HB_ACK_MS 5000              // PROTOCOL.md 4: no ack in 5 s, resend the same id on the other path
@@ -154,9 +158,12 @@ typedef struct {
     bool wifi_known;            // hb_boot_t.wifi, then HB_EV_PROV
     bool ble, phone;            // encrypted BLE link up; the phone's last `link{up}` on it
     bool near_off;              // WiFi stopped because the BLE path held net.near_hold_s (PROTOCOL.md 4)
-    bool checkin;               // a NAP timer wake waiting for its link
+    bool checkin;               // a NAP or SLEEP timer wake waiting for its link
+    bool night;                 // this boot is an hourly SLEEP check-in: reports sleep, up only for cfg and time
+    bool cmd_sleep;             // the SLEEP was commanded (GO_DEEP_SLEEP): office hours don't end it early
+    uint32_t wake_at;           // epoch the SLEEP ends (0 = unknown or button only); check-ins until then
     bool reset_pending;         // a 15 s hold: factory reset once the white flash ends and the button is up
-    uint16_t streak;            // `streak` n: > 0 lights the ember pixel when nothing plays
+    uint16_t streak;            // `streak` n, kept for the twin; the beacon lights nothing for it (user, 2026-11-27)
     bool partner_near;          // `presence`: another member's phone is near their beacon (shown with led.presence)
     hb_fx_t morning;            // the last mood played, kept for the good-morning replay (kind NONE = none)
     uint32_t live_at;           // ms the BLE path came up

@@ -15,6 +15,10 @@ import android.content.pm.ServiceInfo
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import com.heartbeacon.app.App
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import com.heartbeacon.app.MainActivity
 import com.heartbeacon.app.R
 import com.heartbeacon.app.data.Mood
@@ -31,8 +35,16 @@ class BeaconService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(NOTE_ID, linkNote("Connected to your beacon"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        // A paired beacon (CDM + Bluetooth): connected device. Always remote messaging too, which needs no Bluetooth,
+        // so a phone without a beacon keeps its server link with the app closed (user, 2026-11-30: no notifications
+        // until the app was opened again; start() used to require a paired beacon).
+        val bt = Cdm.isAssociated(this) &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING or
+            (if (bt) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0)
+        startForeground(NOTE_ID, linkNote(if (bt) "Connected to your beacon" else "Listening for hearts"), type)
         registerReceiver(btState, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        lifecycleScope.launch { shareLocation() }
         if (repo?.host(true) != true) {
             // No beacon (yet): still keep the process, so the partner's hearts arrive as notifications (review I1).
             if (repo?.signedIn == true) {
@@ -41,6 +53,17 @@ class BeaconService : LifecycleService() {
                 Log.i(TAG, "not signed in; stopping")
                 stopSelf()
             }
+        }
+    }
+
+    /** One fix every 10 min while "Share location" is on and Android allows it all the time (Locator). */
+    private suspend fun shareLocation() {
+        val app = application as App
+        while (true) {
+            if (app.settings.flow.first().shareLocation && Locator.permitted(this) && repo?.signedIn == true) {
+                Locator.fix(this)?.let { repo?.shareLocation(it.latitude, it.longitude, it.accuracy.toDouble()) }
+            }
+            delay(Locator.PERIOD_MS)
         }
     }
 
@@ -146,8 +169,9 @@ class BeaconService : LifecycleService() {
          * association and BLUETOOTH_CONNECT (the connectedDevice type requires it).
          */
         fun start(ctx: Context) {
-            if (!Cdm.isAssociated(ctx)) return
-            if (ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return
+            // 0.4.0 crashed every signed-in cold start here: RealRepo's init called this before App.repo was set.
+            val app = ctx.applicationContext as? App ?: return
+            if (!app.repoReady || (app.repo as? RealRepo)?.signedIn != true) return  // nothing to listen for (yet)
             if (!gate.claim()) return
             runCatching { ctx.startForegroundService(Intent(ctx, BeaconService::class.java)) }
                 .onFailure {

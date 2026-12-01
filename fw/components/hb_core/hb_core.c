@@ -376,7 +376,8 @@ static void finish(hb_core_t *c, hb_state_t before, uint32_t now_ms, hb_actions_
     uint8_t frame[HB_PIXELS][3];
     bool busy = hb_fx_frame(&c->fx, now_ms, c->cfg.bright, frame);
     if (!busy && !c->sleep_pending) {  // never left lit into a deep sleep: the pixels latch their last colour
-        hb_fx_idle(c->streak > 0, c->partner_near && c->cfg.presence, c->cfg.bright, frame);
+        // No streak ember: a pixel lit all day read as "it never sleeps" (user, 2026-11-27). Presence is opt-in.
+        hb_fx_idle(false, c->partner_near && c->cfg.presence, c->cfg.bright, frame);
     }
     if (memcmp(frame, c->led, sizeof frame) != 0) {
         memcpy(c->led, frame, sizeof frame);
@@ -452,6 +453,7 @@ void hb_core_boot(hb_core_t *c, const hb_cfg_t *cfg, const hb_boot_t *boot, uint
     c->claimed = boot->claimed;
     c->wifi_known = boot->wifi;
     c->ble = c->phone = c->near_off = c->checkin = false;  // the BLE stack starts fresh on every boot
+    c->night = false;
     c->link = (hb_link_t){.cached = boot->ap_cached};
     c->report = false;
     c->sleep_pending = false;
@@ -479,6 +481,11 @@ void hb_core_boot(hb_core_t *c, const hb_cfg_t *cfg, const hb_boot_t *boot, uint
             c->nap_due = now_ms + HB_NAP_LINK_MS;  // the 10 s count starts when the link is up (link_in)
             c->checkin = true;
         }
+        if (slept == HB_ST_SLEEP && c->wake_at && boot->epoch && boot->epoch + HB_CHECKIN_SLACK_S < c->wake_at) {
+            c->night = c->checkin = true;  // an hourly check-in, not the morning (hb_policy_eval)
+            c->nap_due = now_ms + HB_NAP_LINK_MS;
+            break;
+        }
         if (slept == HB_ST_SLEEP && c->morning.kind != HB_FX_NONE) {  // good morning: last evening's mood, softly
             c->fx = c->morning;
             c->fx.t0 = now_ms;
@@ -488,6 +495,10 @@ void hb_core_boot(hb_core_t *c, const hb_cfg_t *cfg, const hb_boot_t *boot, uint
         break;
     case HB_WAKE_RESET:
         break;
+    }
+    if (!c->night) {
+        c->wake_at = 0;
+        c->cmd_sleep = false;
     }
     if (wifi_wanted(c)) {
         link_in(c, HB_LI_START, now_ms, out);
@@ -532,7 +543,9 @@ void hb_core_step(hb_core_t *c, const hb_ev_t *ev, uint32_t now_ms, hb_actions_t
             if (s == 0 && c->cfg.sched_on && epoch) {
                 s = hb_sched_secs_to_start(&c->cfg, epoch);
             }
-            hb_policy_sleep(c, HB_ST_SLEEP, s);
+            c->night = false;
+            c->cmd_sleep = true;
+            hb_policy_sleep(c, HB_ST_SLEEP, s, epoch);
         }
         break;
     case HB_EV_BLE:

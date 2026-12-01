@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.heartbeacon.app.BuildConfig
 import com.heartbeacon.app.data.HeartRepo
+import com.heartbeacon.app.data.RealRepo
 import com.heartbeacon.app.data.Mood
 import com.heartbeacon.app.data.ServerLink
 import com.heartbeacon.app.data.SettingsStore
@@ -46,6 +47,10 @@ class AppSettingsVm(private val repo: HeartRepo, private val store: SettingsStor
     val local = store.flow
     fun notify(m: Mood, on: Boolean) = viewModelScope.launch { store.setNotify(m, on) }
     fun appearance(a: Appearance) = viewModelScope.launch { store.setAppearance(a) }
+    fun shareLocation(on: Boolean) = viewModelScope.launch {
+        store.setShareLocation(on)
+        if (!on) (repo as? RealRepo)?.stopSharing()  // the server forgets this phone's position at once
+    }
     fun logout() = repo.logout()
 }
 
@@ -116,6 +121,18 @@ fun AppSettingsScreen(vm: AppSettingsVm, onBack: () -> Unit) {
                             vm.notify(m, it)
                         }
                     }
+                }
+            }
+
+            item { SectionTitle("Location") }
+            item {
+                Group {
+                    SwitchRow(
+                        "Share location",
+                        "Your home server notes when you and your circle are within 50 m. It keeps only this phone's " +
+                            "latest position and never shows it to anyone. Needs location \"Allow all the time\".",
+                        local?.shareLocation ?: true,
+                    ) { vm.shareLocation(it) }
                 }
             }
 

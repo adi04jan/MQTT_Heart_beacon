@@ -47,11 +47,41 @@ uint32_t hb_sched_secs_to_start(const hb_cfg_t *cfg, uint32_t epoch)
     return 0;
 }
 
-void hb_policy_sleep(hb_core_t *c, hb_state_t s, uint32_t secs)
+void hb_policy_sleep(hb_core_t *c, hb_state_t s, uint32_t secs, uint32_t epoch)
 {
     c->state = s;
     c->sleep_pending = true;
     c->sleep_s = secs;
+    c->wake_at = s == HB_ST_SLEEP && secs && epoch ? epoch + secs : 0;
+    if (c->wake_at && secs > HB_CHECKIN_S) {
+        c->sleep_s = HB_CHECKIN_S;
+    }
+}
+
+// An hourly SLEEP check-in: the router sees `sleep` (hearts stay queued for the morning) while the retained config
+// and `time` arrive; then back to sleep for what is left. A new schedule that starts the day now wakes it for good.
+// Returns true while the check-in decides the state.
+static bool night(hb_core_t *c, uint32_t now_ms, uint32_t epoch)
+{
+    if (!c->night) {
+        return false;
+    }
+    uint32_t left = c->wake_at > epoch ? c->wake_at - epoch : 0;
+    if (!c->cmd_sleep && c->cfg.sched_on) {
+        uint32_t s = hb_sched_secs_to_start(&c->cfg, epoch);
+        left = s && s < left ? s : left;
+    }
+    if (left <= HB_CHECKIN_SLACK_S || (!c->cmd_sleep && hb_sched_in_hours(&c->cfg, epoch))) {
+        c->night = c->cmd_sleep = false;  // the morning came (or a new schedule brought it): a normal wake
+        c->wake_at = 0;
+        return false;
+    }
+    c->state = HB_ST_SLEEP;
+    if (hb_due(now_ms, c->nap_due)) {
+        c->night = false;
+        hb_policy_sleep(c, HB_ST_SLEEP, left, epoch);
+    }
+    return true;
 }
 
 void hb_policy_eval(hb_core_t *c, uint32_t now_ms)
@@ -59,8 +89,9 @@ void hb_policy_eval(hb_core_t *c, uint32_t now_ms)
     if (c->sleep_pending) {
         return;
     }
+    uint32_t epoch = hb_core_epoch(c, now_ms);
     if (c->batt.off) {
-        hb_policy_sleep(c, HB_ST_LOWBATT, 0);
+        hb_policy_sleep(c, HB_ST_LOWBATT, 0, epoch);
         hb_fx_start(&c->fx, HB_FX_LOW, 0, now_ms);
         return;
     }
@@ -68,13 +99,16 @@ void hb_policy_eval(hb_core_t *c, uint32_t now_ms)
                  : c->path == HB_PATH_BLE      ? HB_ST_NEAR
                  : c->path == HB_PATH_WIFI     ? HB_ST_AWAY
                                                : HB_ST_OFFLINE;
-    uint32_t epoch = hb_core_epoch(c, now_ms);
+    if (night(c, now_ms, epoch)) {
+        return;
+    }
     if (s != HB_ST_PAIRING && hb_due(now_ms, c->grace_until) && !hb_sched_in_hours(&c->cfg, epoch)) {
-        hb_policy_sleep(c, HB_ST_SLEEP, hb_sched_secs_to_start(&c->cfg, epoch));
+        c->cmd_sleep = false;
+        hb_policy_sleep(c, HB_ST_SLEEP, hb_sched_secs_to_start(&c->cfg, epoch), epoch);
         return;
     }
     if ((s == HB_ST_AWAY || s == HB_ST_OFFLINE) && c->cfg.idle_nap_min && hb_due(now_ms, c->nap_due)) {
-        hb_policy_sleep(c, HB_ST_NAP, c->cfg.nap_wake_min * 60u);
+        hb_policy_sleep(c, HB_ST_NAP, c->cfg.nap_wake_min * 60u, epoch);
         return;
     }
     c->state = s;

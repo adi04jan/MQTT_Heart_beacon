@@ -1,5 +1,10 @@
 package com.heartbeacon.app
 
+import com.heartbeacon.app.link.BatteryExemption
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -56,6 +61,39 @@ class MainActivity : ComponentActivity() {
 
     private val chooser = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         // CDM reports the outcome through its callback (Cdm.associate); nothing to read here.
+    }
+
+    // Location sharing (link/Locator.kt), on by default: Android asks for location, then "Allow all the time".
+    private val askBackground = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val askLocation = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        if (got[Manifest.permission.ACCESS_FINE_LOCATION] == true) askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+    }
+    private var askedLocation = false
+    private var askedBattery = false
+
+    override fun onResume() {
+        super.onResume()
+        val app = application as App
+        val repo = app.repo as? RealRepo ?: return
+        if (!repo.signedIn) return
+        // First the battery exemption: without it Android may still cut the closed app's server link (no hearts).
+        if (!askedBattery && !BatteryExemption.isExempt(this)) {
+            askedBattery = true
+            runCatching { startActivity(BatteryExemption.requestIntent(this)) }
+            return  // location is asked when the user comes back (the next onResume)
+        }
+        if (askedLocation) return
+        askedLocation = true  // once per launch: a "no" is not asked again until the app is reopened
+        lifecycleScope.launch {
+            if (!app.settings.flow.first().shareLocation) return@launch
+            val fine = Manifest.permission.ACCESS_FINE_LOCATION
+            when {
+                checkSelfPermission(fine) != PackageManager.PERMISSION_GRANTED ->
+                    askLocation.launch(arrayOf(fine, Manifest.permission.ACCESS_COARSE_LOCATION))
+                checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED ->
+                    askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +191,7 @@ private fun AppRoot(app: App, start: Route, addStep: Int, find: (AddDeviceVm) ->
     ) { e ->
         when (e.route) {
             Route.HOME -> HomeScreen(
-                viewModel { HomeVm(repo) },
+                viewModel { HomeVm(repo, if (repo is FakeRepo) null else app.updater) },
                 onAdd = { push(Route.ADD) },
                 onSettings = { push(Route.SETTINGS) },
             )

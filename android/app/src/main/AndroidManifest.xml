@@ -7,7 +7,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Gates startObservingDevicePresence(); without it presence callbacks silently never arrive
          (measured in the reference app, 2026-08-17). -->
@@ -44,10 +49,13 @@
         <receiver
             android:name=".link.ReplyReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".data.UpdateReceiver"
+            android:exported="false" />
         <service
             android:name=".link.BeaconService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice" />
+            android:foregroundServiceType="connectedDevice|remoteMessaging" />
 
         <!-- Only the system holds BIND_COMPANION_DEVICE_SERVICE, so exported here widens nothing. -->
         <service

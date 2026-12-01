@@ -25,6 +25,8 @@ data class LocalSettings(
     val did: String?,
     val notify: Map<Mood, Boolean>,
     val appearance: Appearance = Appearance.SYSTEM,
+    /** Location sharing with the home server (user: on by default; link/Locator.kt). */
+    val shareLocation: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -32,15 +34,18 @@ class SettingsStore(private val context: Context) {
     private val did = stringPreferencesKey("did")
     private fun notifyKey(m: Mood) = booleanPreferencesKey("notify_${m.wire}")
     private val appearance = stringPreferencesKey("appearance")
+    private val share = booleanPreferencesKey("share_location")
 
     val flow: Flow<LocalSettings> = context.store.data.map { p ->
         LocalSettings(
             p[mac], p[did], Mood.entries.associateWith { p[notifyKey(it)] ?: true },
             Appearance.entries.firstOrNull { it.wire == p[appearance] } ?: Appearance.SYSTEM,
+            p[share] ?: true,
         )
     }
 
     suspend fun setNotify(m: Mood, on: Boolean) = edit { it[notifyKey(m)] = on }
+    suspend fun setShareLocation(on: Boolean) = edit { it[share] = on }
 
     /** Stores the choice for the settings screen and hands it to the system, which re-themes the app at once. */
     suspend fun setAppearance(a: Appearance) {

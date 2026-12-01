@@ -44,9 +44,13 @@ class RealRepo(
     override val server = MutableStateFlow(ServerLink.CONNECTING)
     override val beacon = MutableStateFlow<Beacon?>(null)
     override val events = MutableStateFlow<List<Event>>(emptyList())
+    override val peers = MutableStateFlow<List<Peer>>(emptyList())
     override val settings = MutableStateFlow<DeviceSettings?>(null)
 
     @Volatile private var account: Account? = null
+
+    /** The server this login talks to (the updater fetches from the same one). */
+    val host: String? get() = account?.host
     @Volatile private var api: HttpApi? = null
     @Volatile private var link: Link? = null
     @Volatile private var did: String? = null
@@ -139,6 +143,12 @@ class RealRepo(
                 val n = (body["n"] as? JsonPrimitive)?.intOrNull ?: return
                 beacon.update { it?.copy(streak = n) }
             }
+            "peer" -> {
+                val uid = str("uid") ?: return
+                val on = (body["on"] as? JsonPrimitive)?.booleanOrNull ?: return
+                val since = ((body["since"] as? JsonPrimitive)?.longOrNull ?: (now / 1000)) * 1000
+                peers.update { l -> (l.filter { it.uid != uid } + Peer(uid, str("name") ?: uid, on, since)).sortedBy { it.name } }
+            }
             "presence" -> {
                 val near = (body["near"] as? JsonPrimitive)?.booleanOrNull ?: return
                 beacon.update { it?.copy(partnerNear = near) }
@@ -207,6 +217,7 @@ class RealRepo(
             val a = Account(h, l.uid, l.name, l.token, l.mqttPort, l.mqttUser, l.mqttPass)
             creds.save(a)
             start(a)
+            BeaconService.start(ctx)  // signed in now: keep listening with the app closed, beacon or not
             null
         } catch (e: CancellationException) {
             throw e
@@ -220,6 +231,7 @@ class RealRepo(
     }
 
     private suspend fun signOut() {
+        peers.value = emptyList()
         link?.close()
         link = null
         account = null
@@ -381,6 +393,15 @@ class RealRepo(
 
     /** Signed in: the service stays up for incoming hearts even with no beacon (review I1). */
     val signedIn: Boolean get() = account != null
+
+    /** Location sharing (link/Locator.kt): best effort, the next fix in 10 min tries again. */
+    suspend fun shareLocation(lat: Double, lon: Double, acc: Double) {
+        runCatching { api?.putLocation(lat, lon, acc) }.onFailure { Log.w(TAG, "location: ${it.message}") }
+    }
+
+    suspend fun stopSharing() {
+        runCatching { api?.deleteLocation() }
+    }
 
     /** For the debug switch to [FakeRepo]: drop the live link. */
     fun close() {

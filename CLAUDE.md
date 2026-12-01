@@ -178,6 +178,8 @@ cmake -S fw/test/host -B fw/test/host/build -G Ninja -DCMAKE_C_COMPILER=gcc && c
   && (cd fw/test/host/build && ctest --output-on-failure)
 cd server && .venv/Scripts/python.exe -m pytest -q          # .venv/bin/python on Linux; venv is gitignored
 cd android && ./gradlew test --no-daemon                     # JDK 21; JAVA_HOME points at a missing JDK 17
+# app release over the air (in-app updater, no adb): bump versionCode in app/build.gradle.kts, then
+cd android && ./gradlew :app:assembleDebug --no-daemon && python -I publish_apk.py   # /var/lib/hb/fw/app.json + APK
 ```
 
 IDF environment: `. C:\esp\esp-idf\export.ps1` (PowerShell), `export.bat` (cmd), `. /c/esp/esp-idf/export.sh`
@@ -207,6 +209,9 @@ automatically, or `-DHB_MBEDTLS_DIR`).
   device exists. Bench delivery to COM6 by sending as the other user (scratch script, credentials from
   `%USERPROFILE%\hb-pki-backup`; API login returns the stored MQTT password, it does not rotate it).
 
+- Out of hours (SLEEP) the beacon wakes hourly (`HB_CHECKIN_S`): quiet link, `state` stays `sleep` with the real
+  `wake`, new `cfg` and `time` arrive, back to sleep; `wake_at`/`night`/`cmd_sleep` live in the RTC core (bump
+  `RTC_MAGIC` in main.c whenever `hb_core_t` changes layout). The idle overlay is presence only (no streak ember).
 - `hb_sim` (`fw/test/host/build/sim/hb_sim --port 7000 --did HB-000001`): the beacon's `hb_core` behind a line
   TCP protocol (`fw/sim/README.md`); `fw/sim/bridge.py` connects it to a broker. Use it instead of hardware for
   end-to-end runs; never write a separate beacon model.

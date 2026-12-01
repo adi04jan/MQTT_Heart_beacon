@@ -74,8 +74,9 @@ void hb_wire_emit(hb_core_t *c, const hb_actions_t *a, const hb_wire_ctx_t *x, u
         cJSON_AddStringToObject(m, "st", hb_state_name(a->state));
         cJSON_AddStringToObject(m, "path", path == HB_PATH_BLE ? "ble" : "wifi");
         uint32_t epoch = hb_core_epoch(c, now_ms);
-        if (a->state >= HB_ST_NAP && c->sleep_s && epoch) {  // deep sleep with a timer: when it is back
-            cJSON_AddNumberToObject(m, "wake", (double)epoch + c->sleep_s);
+        if (a->state >= HB_ST_NAP && c->sleep_s && epoch) {  // deep sleep with a timer: when it is back for real
+            uint32_t back = a->state == HB_ST_SLEEP && c->wake_at ? c->wake_at : epoch + c->sleep_s;
+            cJSON_AddNumberToObject(m, "wake", (double)back);  // hourly check-ins in between stay `sleep`
         }
         send(pub, arg, path, state, m, true, false, 0);
     }

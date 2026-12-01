@@ -15,8 +15,8 @@ android {
         applicationId = "com.heartbeacon"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5  // bump for every APK published with publish_apk.py: the in-app updater compares it
+        versionName = "0.4.1"
         // Default server; editable on the login screen. The real address comes from `hb.host` in the
         // gitignored local.properties so it stays out of the repo; TEST-NET placeholder otherwise.
         val host = Properties().apply { rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) } }

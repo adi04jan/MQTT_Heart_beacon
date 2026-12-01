@@ -702,7 +702,15 @@ static void test_schedule_off_sleeps_until_next_start(void)
     TEST_ASSERT_EQUAL_INT(HB_ST_SLEEP, act.state);
     uint32_t slept_at = hb_core_epoch(&core, now);
     TEST_ASSERT_UINT32_WITHIN(HB_BATT_PERIOD_MS / 1000, SAT_1900, slept_at);  // re-checked at least every 30 s
-    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900 - slept_at, act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(HB_CHECKIN_S, act.sleep_s);  // hourly, for a new config and the clock
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900, core.wake_at);
+
+    boot(HB_WAKE_TIMER, true, false, 3900, slept_at + HB_CHECKIN_S);  // a check-in: no link today, sleeps on
+    TEST_ASSERT_TRUE(core.night);
+    TEST_ASSERT_EQUAL_INT(HB_ST_SLEEP, act.state);
+    TEST_ASSERT_TRUE(run(HB_NAP_LINK_MS + 1000, false));
+    TEST_ASSERT_EQUAL_UINT32(HB_CHECKIN_S, act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900, core.wake_at);
 
     boot(HB_WAKE_TIMER, true, false, 3900, MON_NEXT_0900);
     TEST_ASSERT_FALSE(run(60 * 60000, false));
@@ -719,10 +727,95 @@ static void test_button_wake_out_of_hours_stays_up_five_minutes(void)
     TEST_ASSERT_TRUE(run(10 * 60000, false));
     TEST_ASSERT_EQUAL_INT(HB_ST_SLEEP, act.state);
     TEST_ASSERT_UINT32_WITHIN(HB_TICK_MS, HB_BTN_GRACE_MS, now - t0);
-    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900 - hb_core_epoch(&core, now), act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(HB_CHECKIN_S, act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900, core.wake_at);
 
-    boot(HB_WAKE_TIMER, true, false, 3900, SUN_1200);  // early timer wake (RC drift): back to sleep at once
-    TEST_ASSERT_TRUE(act.sleep);
+    boot(HB_WAKE_TIMER, true, false, 3900, SUN_1200);  // an early timer wake (RC drift) is just a check-in
+    TEST_ASSERT_EQUAL_INT(HB_ST_SLEEP, act.state);
+    TEST_ASSERT_TRUE(run(HB_NAP_LINK_MS + 1000, false));
+}
+
+// 2026-11-27, user: a night-long SLEEP never saw settings changed in the evening, and its RC clock drifted
+// uncorrected. It now wakes hourly, links quietly (the router sees `sleep` with the real wake time, so hearts stay
+// queued for the morning), takes the retained config and `time`, and sleeps on.
+static const char *jstr(const cJSON *o, const char *k);
+static double jnum(const cJSON *o, const char *k);
+static int rx(const char *topic, const char *json);
+
+static const char *last_state(void)
+{
+    for (int i = g_n_pubs - 1; i >= 0; i--) {
+        if (strstr(g_pubs[i].topic, "/state")) {
+            return g_pubs[i].json;
+        }
+    }
+    return NULL;
+}
+
+static void test_hourly_checkin_reports_sleep_then_sleeps_on_and_a_new_schedule_wakes_it(void)
+{
+    g_cfg = office();
+    g_cfg.idle_nap_min = 0;
+    g_wifi = g_emit = true;
+    boot(HB_WAKE_POWERON, true, false, 3900, SAT_1859_59 - 59);
+    TEST_ASSERT_TRUE(run(10 * 60000, false));
+    uint32_t at = hb_core_epoch(&core, now);
+
+    boot(HB_WAKE_TIMER, true, false, 3900, at + HB_CHECKIN_S);
+    wifi(true);
+    mqtt(true);
+    const char *st = last_state();
+    TEST_ASSERT_NOT_NULL(st);
+    hb_msg_t m;
+    TEST_ASSERT_EQUAL_INT(HB_MSG_OK, hb_msg_decode(st, strlen(st), &m));
+    TEST_ASSERT_EQUAL_STRING("sleep", jstr(m.root, "st"));
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900, (uint32_t)jnum(m.root, "wake"));  // the real wake, not the hour
+    hb_msg_free(&m);
+    TEST_ASSERT_FALSE(run(HB_NAP_CHECKIN_MS - 1000, false));  // up for the config and the clock
+    int ups = g_n_ups;
+    rx("hb/v1/d/HB-3FA2C1/down", "{\"v\":1,\"t\":\"show\",\"id\":\"00000000000000c1\",\"ts\":0,\"k\":\"heart\"}");
+    TEST_ASSERT_EQUAL_UINT8(HB_FX_HEART, core.fx.kind);  // a queued heart plays at the check-in (user: fine at night)
+    TEST_ASSERT_EQUAL_INT(ups + 1, g_n_ups);             // and is receipted `shown`
+    TEST_ASSERT_TRUE(run(HB_NAP_CHECKIN_MS + 5000, false));  // it plays out, then asleep again, an hour at a time
+    TEST_ASSERT_EQUAL_UINT32(HB_CHECKIN_S, act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900, core.wake_at);
+
+    boot(HB_WAKE_TIMER, true, false, 3900, at + 2 * HB_CHECKIN_S);
+    core.cfg.days = 0x7F;  // as if the retained config brought a schedule that covers now
+    core.cfg.start_min = 0;
+    core.cfg.stop_min = 24 * 60 - 1;
+    TEST_ASSERT_FALSE(run(5 * 60000, false));
+    TEST_ASSERT_NOT_EQUAL(HB_ST_SLEEP, act.state);
+    TEST_ASSERT_EQUAL_UINT32(0, core.wake_at);
+}
+
+// User, 2026-11-27: "when we are in office hours it should always be connected on BLE, not hourly sleeping".
+static void test_office_hours_near_stays_up_on_ble_all_day(void)
+{
+    g_cfg = office();
+    g_cfg.idle_nap_min = 0;  // as the user's beacon: nap when idle off
+    boot(HB_WAKE_POWERON, true, false, 3900, MON_NEXT_0900 + 3600);  // Monday 10:00
+    hb_ev_t e = {.type = HB_EV_BLE, .up = true};
+    step(&e);
+    e = (hb_ev_t){.type = HB_EV_PHONE, .up = true};
+    step(&e);
+    TEST_ASSERT_FALSE(run(8u * 3600000u, false));  // to 18:00: never a deep sleep, no hourly check-ins
+    TEST_ASSERT_EQUAL_INT(HB_ST_NEAR, act.state);
+    TEST_ASSERT_EQUAL_INT(HB_PATH_BLE, core.path);
+}
+
+static void test_commanded_sleep_stays_asleep_through_office_hours_checkins(void)
+{
+    g_cfg = office();
+    g_cfg.idle_nap_min = 0;
+    boot(HB_WAKE_POWERON, true, false, 3900, MON_NEXT_0900 + 3600);  // Monday 10:00, office hours
+    hb_ev_t e = {.type = HB_EV_SLEEP, .for_s = 0};                    // GO_DEEP_SLEEP: until the next start
+    step(&e);
+    TEST_ASSERT_TRUE(run(30000, false));
+    TEST_ASSERT_EQUAL_UINT32(HB_CHECKIN_S, act.sleep_s);
+    TEST_ASSERT_EQUAL_UINT32(MON_NEXT_0900 + 86400, core.wake_at);
+    boot(HB_WAKE_TIMER, true, false, 3900, MON_NEXT_0900 + 2 * 3600);  // 11:00 check-in: still asleep
+    TEST_ASSERT_TRUE(run(HB_NAP_LINK_MS + 1000, false));
     TEST_ASSERT_EQUAL_INT(HB_ST_SLEEP, act.state);
 }
 
@@ -1666,7 +1759,7 @@ static void test_new_show_kinds_play_and_together_is_in_step(void)
     TEST_ASSERT_EQUAL_UINT32(phase, now - core.fx.t0);
 }
 
-static void test_streak_ember_and_partner_presence_light_idle_pixels(void)
+static void test_streak_lights_nothing_and_partner_presence_lights_its_pixel(void)
 {
     const char *down = "hb/v1/d/HB-3FA2C1/down";
     connected();
@@ -1675,7 +1768,7 @@ static void test_streak_ember_and_partner_presence_light_idle_pixels(void)
     rx(down, "{\"v\":1,\"t\":\"streak\",\"id\":\"00000000000000f1\",\"ts\":0,\"n\":4}");
     run(100, false);
     TEST_ASSERT_EQUAL_UINT16(4, core.streak);
-    TEST_ASSERT_TRUE(core.led[0][0] > 0 && core.led[4][0] == 0);  // the ember at the tip
+    TEST_ASSERT_EQUAL_UINT8(0, core.led[0][0] | core.led[4][0]);  // no ember: dark when nothing plays (2026-11-27)
     rx(down, "{\"v\":1,\"t\":\"presence\",\"id\":\"00000000000000f2\",\"ts\":0,\"uid\":\"bob\",\"near\":true}");
     run(100, false);
     TEST_ASSERT_EQUAL_UINT8(0, core.led[4][0]);  // led.presence is off by default
@@ -1698,14 +1791,14 @@ static void test_good_morning_replays_last_evening_heart_once_softly(void)
     hb_ev_t e = {.type = HB_EV_SLEEP, .for_s = 3600};
     step(&e);
     TEST_ASSERT_TRUE(run(10000, false));
-    boot(HB_WAKE_TIMER, true, false, 3900, EPOCH0);
+    boot(HB_WAKE_TIMER, true, false, 3900, core.wake_at);  // the timer fires when due
     TEST_ASSERT_EQUAL_UINT8(HB_FX_SORRY, core.fx.kind);
     TEST_ASSERT_EQUAL_UINT8(HB_GOOD_MORNING_LEVEL, core.fx.level);
     e = (hb_ev_t){.type = HB_EV_SLEEP, .for_s = 3600};
     run(5000, false);
     step(&e);
     TEST_ASSERT_TRUE(run(10000, false));
-    boot(HB_WAKE_TIMER, true, false, 3900, EPOCH0);  // once only
+    boot(HB_WAKE_TIMER, true, false, 3900, core.wake_at);  // once only
     TEST_ASSERT_EQUAL_UINT8(HB_FX_NONE, core.fx.kind);
 }
 
@@ -1771,7 +1864,10 @@ int main(void)
     RUN_TEST(test_wire_ble_requests_are_checked_before_the_port_sees_them);
     RUN_TEST(test_custom_and_together_gestures_send_and_glow);
     RUN_TEST(test_new_show_kinds_play_and_together_is_in_step);
-    RUN_TEST(test_streak_ember_and_partner_presence_light_idle_pixels);
+    RUN_TEST(test_streak_lights_nothing_and_partner_presence_lights_its_pixel);
+    RUN_TEST(test_hourly_checkin_reports_sleep_then_sleeps_on_and_a_new_schedule_wakes_it);
+    RUN_TEST(test_commanded_sleep_stays_asleep_through_office_hours_checkins);
+    RUN_TEST(test_office_hours_near_stays_up_on_ble_all_day);
     RUN_TEST(test_good_morning_replays_last_evening_heart_once_softly);
     return UNITY_END();
 }

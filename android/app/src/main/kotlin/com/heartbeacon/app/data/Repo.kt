@@ -1,6 +1,7 @@
 package com.heartbeacon.app.data
 
 import com.heartbeacon.core.Envelope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** What a person sends. CUSTOM is their own colour (`mood.rgb` / `mood.pat`); TOGETHER asks to breathe together. */
@@ -76,8 +77,15 @@ data class WifiNet(val ssid: String, val rssi: Int, val secure: Boolean)
  * Everything the screens need. [RealRepo] runs the app; [FakeRepo] renders previews, tests and the
  * debug screenshot scenarios.
  */
+/** Another circle member's app (`peer`, PROTOCOL.md): online = it holds its server link, so a heart arrives now. */
+data class Peer(val uid: String, val name: String, val online: Boolean, val sinceMs: Long)
+
+private val NO_PEERS: StateFlow<List<Peer>> = MutableStateFlow(emptyList())
+
 interface HeartRepo {
     val session: StateFlow<Session?>
+    /** The rest of the circle, as far as the router has said; empty until it does. */
+    val peers: StateFlow<List<Peer>> get() = NO_PEERS
     val server: StateFlow<ServerLink>
     val beacon: StateFlow<Beacon?>
     val events: StateFlow<List<Event>>

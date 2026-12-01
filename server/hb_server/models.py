@@ -10,7 +10,7 @@ MAX_MSG = 1024
 TYPES = frozenset({
     "mood", "show", "shown", "rcpt", "tele", "state", "cfg", "time", "sleep", "get", "resp",
     "claim", "wifi.scan", "wifi.list", "wifi.set", "wifi.forget", "wifi.use", "link", "relay", "reset",
-    "streak", "presence", "batt",
+    "streak", "presence", "batt", "peer",
 })
 # `state.st` values (PROTOCOL.md 3), exact and lowercase; LWT_STATE only as the broker-published will.
 STATES = ("pairing", "near", "away", "offline", "nap", "sleep", "lowbatt")

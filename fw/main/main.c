@@ -48,7 +48,7 @@ extern const uint8_t cfg_key_end[] asm("_binary_cfg_sign_pub_end");
 static const char *TAG = "hb";
 // Kept through deep sleep and through crash, watchdog and brownout resets (RTC_NOINIT, checked by magic): the
 // state we slept in, battery flags, the outbox and the show dedupe ring. Power-on garbage fails the magic.
-#define RTC_MAGIC 0x48425632u  // "HBV2"
+#define RTC_MAGIC 0x48425633u  // "HBV3": bump whenever hb_core_t changes layout (2026-11-27: wake_at, night)
 static RTC_NOINIT_ATTR struct {
     uint32_t magic;
     uint32_t brownouts;  // brownout resets in a row
@@ -217,6 +217,12 @@ static void link(uint8_t cmd)
 
 static void apply(const hb_actions_t *a)
 {
+    static hb_fx_t s_fx;  // one line per effect started: the bench (fw/test/bench) sees what the LEDs played
+    const hb_fx_t *fx = &s_rtc.core.fx;
+    if (fx->kind != HB_FX_NONE && (fx->kind != s_fx.kind || fx->t0 != s_fx.t0)) {
+        ESP_LOGI(TAG, "play fx %u level %u", fx->kind, fx->level);
+    }
+    s_fx = *fx;
     if (a->led_dirty) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(hb_led_show(a->led));
     }

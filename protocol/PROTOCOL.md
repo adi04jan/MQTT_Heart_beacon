@@ -76,9 +76,10 @@ Additive changes (new keys, new `t`) stay `v:1`. A breaking change is `v:2` on t
 | `link` | phone -> beacon; phone -> router | to the beacon: exactly `{up}` (phone has its server link); to the router: exactly `{did, ble}` (BLE link to that beacon is up) | drives handover |
 | `relay` | phone <-> router | `did`, `m` (inner envelope, a JSON object) | wrapper for anything carried over BLE, and router -> phone for the beacon's `state` and `tele` (section 4). Never carries `cfg`. |
 | `reset` | phone -> beacon, BLE only | `what`: `wifi` \| `factory` | |
-| `streak` | router -> beacon; router -> phone | `n`: days in a row on which every member of the circle sent a heart | on every change and on each beacon connect; `n` > 0 lights the ember pixel |
+| `streak` | router -> beacon; router -> phone | `n`: days in a row on which every member of the circle sent a heart | on every change and on each beacon connect; shown in the app (the beacon lights nothing for it since 2026-11-27) |
 | `presence` | router -> beacon; router -> phone | `uid`, `near` (bool): another member's phone is near their beacon | on every change; the beacon shows it only with `led.presence` |
 | `batt` | router -> phone | `did`, `name` (owner's display name), `pct` | once when another member's beacon reports `pct` <= 15 (again after it was above 30) |
+| `peer` | router -> phone | `uid`, `name`, `on` (bool: that member's app holds its server link), `since` (epoch) | on every change of another member's retained `u/{uid}/state` (LWT `on:false`), and to a phone whenever it comes up, for each member already known |
 
 Those 23 values of `t` are the known set (`vectors.json` `envelope.types`).
 
@@ -311,3 +312,6 @@ Every entry keeps `v:1`: these are clarifications and additive rules, not wire b
 | 2026-11-26 | Config defaults `ble.conn_ms` 500 -> 180 and `ble.latency` 3 -> 0 (`config.defaults`, parse vectors): a phone's heart reaches the beacon in about 0.2 s instead of up to 2 s. The beacon's RX characteristic also takes write-without-response; senders may write every frame but a message's last one without response. |
 | 2026-11-26 | Review ideas, all additive (`v:1`): moods `custom` (`rgb`, `pat`) and `together`; shows `echo`, `celebrate`, synced `together` (`at`); new types `streak`, `presence`, `batt` (23 known); config `led.presence`, `mood.rgb`, `mood.pat`; router rules Echo and Together; the beacon's good-morning replay. |
 | 2026-11-26 | Router rule Own glow: a phone's `mood` also glows the sender's own live beacons (on WiFi too, not only over the phone's BLE). |
+| 2026-11-27 | A beacon's SLEEP longer than 1 h wakes hourly: it links quietly, reports `state{st:"sleep"}` whose `wake` is the real end of the sleep (not the next hour), takes the retained `cfg` and `time`, and sleeps on; a new schedule covering now wakes it for good. The streak no longer lights a pixel. The router drops every beacon's live paths and pings it whenever it reconnects to the broker. |
+| 2026-11-30 | API: `PUT /api/v1/me/location {lat, lon, acc}` (a phone's latest fix; the server keeps only the latest per user and never sends it to another phone) and `DELETE /api/v1/me/location`. The server logs meetings of two circle members' phones (close at <= 50 m, apart beyond 100 m, fixes worse than 100 m ignored; `server/hb_server/near.py`). Validation errors answer 422 without echoing the input. |
+| 2026-11-30 | New type `peer` (router -> phone, 24 known): whether another circle member's app is online, so a sender knows a heart will arrive now or when that app is back. |

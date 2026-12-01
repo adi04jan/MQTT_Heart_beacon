@@ -93,7 +93,7 @@ static void test_known_types(void)
     cJSON_ArrayForEach(t, section("envelope", "types")) {
         TEST_ASSERT_TRUE_MESSAGE(hb_msg_known_type(t->valuestring), t->valuestring);
     }
-    TEST_ASSERT_EQUAL_INT(23, cJSON_GetArraySize(section("envelope", "types")));  // + streak, presence, batt
+    TEST_ASSERT_EQUAL_INT(24, cJSON_GetArraySize(section("envelope", "types")));  // + streak, presence, batt, peer
     TEST_ASSERT_FALSE(hb_msg_known_type("dance"));
     TEST_ASSERT_FALSE(hb_msg_known_type(""));
 }

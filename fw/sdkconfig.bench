@@ -1,0 +1,3 @@
+# Bench build for fw/test/bench (HIL): rev A, 2-minute SLEEP check-ins. Never ship.
+# idf.py -C fw -B fw/build-bench -D SDKCONFIG=build-bench/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.bench" build
+CONFIG_HB_BENCH_FAST_CHECKIN=y

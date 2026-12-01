@@ -65,6 +65,17 @@ class HttpApi(
     /** `{uid, name, circle, devices: [{did, name, cfg_n, st, wake, last_seen, tele, ...}]}`. */
     suspend fun me(): JsonObject = call("GET", "/api/v1/me").jsonObject
 
+    /** This phone's latest fix (server near.py keeps only the latest). */
+    suspend fun putLocation(lat: Double, lon: Double, acc: Double) {
+        call("PUT", "/api/v1/me/location", buildJsonObject {
+            put("lat", JsonPrimitive(lat)); put("lon", JsonPrimitive(lon)); put("acc", JsonPrimitive(acc))
+        })
+    }
+
+    suspend fun deleteLocation() {
+        call("DELETE", "/api/v1/me/location")
+    }
+
     suspend fun claim(did: String): Claim {
         val o = call("POST", "/api/v1/devices/claim", buildJsonObject { put("did", JsonPrimitive(did)) }).jsonObject
         val beacon = buildJsonObject {

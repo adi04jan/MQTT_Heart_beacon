@@ -295,3 +295,17 @@ def test_a_config_signed_before_new_keys_reads_with_their_defaults(e):
     assert s.status_code == 200, s.text
     assert s.json()["led"]["presence"] is False and s.json()["mood"] == {"rgb": "#ff4fa3", "pat": 0}
     assert e.c.put(f"/api/v1/devices/{A}/settings", headers=h, json={"mood": {"pat": 1}}).status_code == 200
+
+
+def test_location_is_owner_only_validated_and_closes_a_pair(e):
+    assert e.c.put("/api/v1/me/location", json={"lat": 12.97, "lon": 77.59, "acc": 10}).status_code == 401
+    ha, hb = login(e, "alice"), login(e, "bob")
+    for bad in ({"lat": 91, "lon": 0, "acc": 5}, {"lat": 0, "lon": 181, "acc": 5}, {"lat": 0, "lon": 0, "acc": -1}):
+        assert e.c.put("/api/v1/me/location", json=bad, headers=ha).status_code == 422
+    assert e.c.put("/api/v1/me/location", content=b'{"lat": NaN, "lon": 0, "acc": 5}',
+                   headers={**ha, "Content-Type": "application/json"}).status_code == 422
+    assert e.c.put("/api/v1/me/location", json={"lat": 12.9716, "lon": 77.5946, "acc": 8}, headers=ha).json() == {"ok": True}
+    e.c.put("/api/v1/me/location", json={"lat": 12.9716, "lon": 77.59466, "acc": 8}, headers=hb)
+    assert e.ctx.db.one("SELECT a, b FROM close_log WHERE until IS NULL")["b"] == "bob"
+    assert e.c.delete("/api/v1/me/location", headers=hb).json() == {"ok": True}
+    assert e.ctx.db.one("SELECT COUNT(*) n FROM close_log WHERE until IS NULL")["n"] == 0

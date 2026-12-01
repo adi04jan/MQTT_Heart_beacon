@@ -61,6 +61,13 @@ menu "Heart Beacon"
             0.4/0.8 us symbols (1.2 us per bit). y: the 400 kHz WS2811 timing (0.5/2.0 and 1.2/1.3 us)
             the library used on IDF 4. Switch only if the bench shows wrong colours.
 
+    config HB_BENCH_FAST_CHECKIN
+        bool "Bench: SLEEP checks in every 2 min instead of hourly"
+        default n
+        help
+            HB_CHECKIN_S 120 and HB_CHECKIN_SLACK_S 30, so fw/test/bench can watch check-ins in minutes. Never ship
+            with this on.
+
     config HB_BENCH_FAST_NAP
         bool "Bench: nap after 1 min idle, wake every 1 min"
         default n

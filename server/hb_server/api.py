@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import auth, models, signing
+from . import auth, models, near, signing
 from .db import Db
 from .router import Pub
 
@@ -182,9 +183,23 @@ class ClaimIn(BaseModel):
     did: str = Field(max_length=9)
 
 
+class LocIn(BaseModel):  # ranges also reject NaN and inf (comparisons with them fail)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    acc: float = Field(ge=0, le=100000)
+
+
 def create_app(ctx: Ctx) -> FastAPI:
     app = FastAPI(title="Heart Beacon", docs_url=None, redoc_url=None, openapi_url=None)
     db = ctx.db
+
+    @app.exception_handler(RequestValidationError)
+    def bad_request(request: Request, exc: RequestValidationError):
+        """422 with where and why only. FastAPI's default echoes the input, and a NaN there cannot be written as
+        JSON, so a bad body became a 500 (2026-11-30); echoing what a client sent is no use to it anyway."""
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": list(err.get("loc", ())), "msg": err.get("msg", ""), "type": err.get("type", "")}
+            for err in exc.errors()]})
 
     def me(authorization: str = Header("")):
         tok = authorization.removeprefix("Bearer ").strip()
@@ -227,6 +242,19 @@ def create_app(ctx: Ctx) -> FastAPI:
                  "cfg_n": r["cfg_n"], **json.loads(r["status"])}
                 for r in db.q("SELECT * FROM device WHERE owner = ? AND claimed = 1", (user["uid"],))]
         return {"uid": user["uid"], "name": user["name"], "circle": user["circle"], "devices": devs}
+
+    @app.put("/api/v1/me/location")
+    def put_location(body: LocIn, user=Depends(me)):
+        """This phone's latest fix (near.py): kept as the only position, never sent to another phone."""
+        for a, b, what, d in near.update(db, user["uid"], user["circle"], body.lat, body.lon, body.acc,
+                                         int(ctx.clock())):
+            log.info("near: %s and %s %s%s", a, b, what, f" ({d} m)" if d is not None else "")
+        return {"ok": True}
+
+    @app.delete("/api/v1/me/location")
+    def delete_location(user=Depends(me)):
+        near.forget(db, user["uid"], int(ctx.clock()))
+        return {"ok": True}
 
     @app.post("/api/v1/devices/claim")
     def claim(body: ClaimIn, user=Depends(me)):

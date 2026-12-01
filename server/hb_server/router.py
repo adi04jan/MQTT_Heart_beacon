@@ -115,6 +115,8 @@ class State:
     day: int = 0  # the local day the streaks were last computed for
     anniv: dict[str, str] = field(default_factory=dict)  # circle -> "MM-DD HH:MM" (setting table)
     fired: dict[str, int] = field(default_factory=dict)  # circle -> year its anniversary last played
+    phones: dict[str, tuple[bool, int]] = field(default_factory=dict)  # uid -> (app online, since); rebuilt from the
+    # retained `u/{uid}/state` on every (re)subscribe, so it is not persisted
     new_id: Callable[[], str] = lambda: secrets.token_hex(8)
 
 
@@ -302,12 +304,31 @@ def _from_phone(st, uid, env, now, out):
 
 
 def _phone_state(st, uid, payload, now, out):
-    """`u/{uid}/state` is `{"on":bool}` (LWT false). A phone without its server link is no BLE path."""
+    """`u/{uid}/state` is `{"on":bool}` (LWT false). A phone without its server link is no BLE path. The rest of the
+    circle hears about every change (`peer`), and a phone that comes up learns where the others stand."""
     obj = models._load_object(payload) if len(payload) <= models.MAX_MSG else None
-    if obj is not None and obj.get("on") is False:
+    if obj is None or not isinstance(obj.get("on"), bool):
+        return
+    on = obj["on"]
+    if not on:
         for b in st.beacons.values():
             if b.owner == uid and b.ble:
                 _links(st, b, now, out, ble=False)
+    me = st.users.get(uid)
+    if me is None:
+        return
+    others = sorted((u for u in st.users.values() if u.circle == me.circle and u.uid != uid), key=lambda u: u.uid)
+    if st.phones.get(uid, (None,))[0] != on:
+        st.phones[uid] = (on, now)
+        for o in others:
+            out.append(Pub(f"hb/v1/u/{o.uid}/down", models.encode(
+                "peer", st.new_id(), now, {"uid": uid, "name": me.name, "on": on, "since": now})))
+    if on:
+        for o in others:
+            if o.uid in st.phones:
+                o_on, since = st.phones[o.uid]
+                out.append(Pub(f"hb/v1/u/{uid}/down", models.encode(
+                    "peer", st.new_id(), now, {"uid": o.uid, "name": o.name, "on": o_on, "since": since})))
 
 
 def _links(st, b, now, out, wifi=None, ble=None, path=None):

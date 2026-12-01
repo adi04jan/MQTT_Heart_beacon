@@ -311,12 +311,11 @@ fun HeartStage(
         }
     }
 
-    // The idle overlay the beacon shows: the streak's ember, the partner's presence (review I5, I7). Redrawn once
-    // when either changes, as the frame clock runs only while an effect plays.
-    val ember = (beacon?.streak ?: 0) > 0
+    // The idle overlay the beacon shows: the partner's presence (review I7). No streak ember since 2026-11-27 (the
+    // beacon dropped it: a pixel lit all day read as never sleeping). Redrawn once on a change, as the frame clock
+    // runs only while an effect plays.
     val partner = beacon?.partnerNear == true
-    LaunchedEffect(ember, partner) {
-        twin.ember = ember
+    LaunchedEffect(partner) {
         twin.presence = partner
         play(SystemClock.uptimeMillis())
     }
@@ -426,8 +425,9 @@ fun HeartStage(
             val center = Offset(wPx * 0.60f, hPx * 0.455f)
             fun inside(p: Offset) = hypot(p.x - center.x, p.y - center.y) < halfWidth * 1.15f
 
-            // Review U8: a brass tag tied under the cage until the first send, then never again.
-            if (!coached && present) {
+            // Review U8: a brass tag tied under the cage until the first send, then never again. Shown with no beacon
+            // too (user, 2026-11-30): the heart still sends, so a new user should know how.
+            if (!coached) {
                 val d = LocalDensity.current
                 Text(
                     "Tap the heart",
@@ -737,7 +737,7 @@ private fun Foot(
             tapCount > 0 -> FootLine("${label(moodOf(tapCount))}…", moodColor(moodOf(tapCount), light))
             pending != null -> FootLine("Sending your ${label(pending)}", moodColor(pending, light), "Cancel", onCancel)
             sent != null -> FootLine("${label(sent)} sent", moodColor(sent, light))
-            beacon == null -> FootLine("No beacon yet. A tap still sends a Heart.", null)
+            beacon == null -> FootLine("No beacon yet. Taps still send: 1 Heart, 2 Sorry, 3 Annoy.", null)
             server == ServerLink.OFFLINE -> FootLine("This phone is offline. Moods wait and go out when it is back.", null)
             server == ServerLink.CONNECTING -> FootLine("Connecting. Moods wait and go out when it connects.", null)
             waiting > 0 -> FootLine("$waiting waiting. They play when it wakes.", null)
@@ -769,14 +769,14 @@ private fun Foot(
                 }
             }
         }
+        // The key (how to send) shows with or without a beacon; with none, Add beacon sits under it.
+        GestureKey(tapCount, pending, onSend, onBattery)
         if (beacon == null) {
             Button(
                 onClick = onAdd,
                 colors = ButtonDefaults.buttonColors(containerColor = Stage.brass, contentColor = Stage.onBrass),
                 modifier = Modifier.height(48.dp),
             ) { Text("Add beacon") }
-        } else {
-            GestureKey(tapCount, pending, onSend, onBattery)
         }
     }
 }

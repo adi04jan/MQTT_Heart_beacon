@@ -36,6 +36,8 @@ class Db:
         self.con.execute("PRAGMA journal_mode=WAL")
         self.con.execute("PRAGMA synchronous=NORMAL")
         self.con.executescript(SCHEMA)
+        from .near import SCHEMA as NEAR  # latest fix per user + meetings (near.py); no history of positions
+        self.con.executescript(NEAR)
 
     @contextmanager
     def tx(self):

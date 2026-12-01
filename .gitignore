@@ -11,6 +11,7 @@ android/app/build/
 fw/build/
 fw/build-b/
 fw/build-c/
+fw/build-bench/
 fw/sdkconfig
 fw/sdkconfig.old
 

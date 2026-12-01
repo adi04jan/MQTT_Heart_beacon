@@ -478,3 +478,36 @@ def test_a_router_reconnect_forgets_live_paths_and_pings_every_beacon(tmp_path):
     assert only(send(st2, "hb/v1/u/alice/up", env("mood", EID, k="heart"), now=2001), f"hb/v1/d/{A}/down") == []
     up(st2, A, now=2002)  # its answer proves the path again
     assert st2.beacons[A].live() == "wifi"
+
+
+
+def test_a_sleeping_beacon_that_checks_in_gets_its_queued_hearts():
+    """2026-11-27, user: a heart may glow during an hourly night check-in ("fine if it glows at night on desk when it
+    wake hourly"). A check-in reports `sleep`, then `tele`: hearing the `tele` proves the path and flushes the queue."""
+    st = mkstate()
+    up(st, B)
+    send(st, f"hb/v1/d/{B}/state", env("state", "f" * 16, st="sleep", path="wifi", wake=99999), now=1000)
+    q = send(st, "hb/v1/u/alice/up", env("mood", EID, k="heart"), now=1001)
+    assert only(q, f"hb/v1/d/{B}/down") == [] and only(q, "hb/v1/u/alice/down")[0]["st"] == "queued"
+    send(st, f"hb/v1/d/{B}/state", env("state", "f" * 15 + "e", st="sleep", path="wifi", wake=99999), now=1100)
+    tele = send(st, f"hb/v1/d/{B}/up", env("tele", "e" * 16, mv=4000, pct=80), now=1101)  # the check-in's tele
+    assert [m["k"] for m in only(tele, f"hb/v1/d/{B}/down") if m["t"] == "show"] == ["heart"]
+
+
+def test_a_phone_app_online_or_offline_reaches_the_others_in_its_circle():
+    """2026-11-30, user: "show if bulbul app is online or not in my app and vice versa so that both know if sending
+    a heart will be received". Phones publish retained `u/{uid}/state {"on": bool}` (LWT false); the router tells
+    the rest of the circle (`peer`), and a phone that comes up learns where the others stand."""
+    st = mkstate()
+    first = send(st, "hb/v1/u/bob/state", b'{"on":true}', now=1000)
+    assert only(first, "hb/v1/u/alice/down") == [
+        {"v": 1, "t": "peer", "id": only(first, "hb/v1/u/alice/down")[0]["id"], "ts": 1000, "uid": "bob", "name": "Bob",
+         "on": True, "since": 1000}]
+    assert not only(first, "hb/v1/u/carol/down")  # another circle
+    came = send(st, "hb/v1/u/alice/state", b'{"on":true}', now=1100)
+    assert [(m["uid"], m["on"], m["since"]) for m in only(came, "hb/v1/u/alice/down")] == [("bob", True, 1000)]
+    again = send(st, "hb/v1/u/bob/state", b'{"on":true}', now=1200)  # a restarted app, before its LWT fired
+    assert only(again, "hb/v1/u/alice/down") == []  # no change: no news for the others
+    assert [(m["uid"], m["on"]) for m in only(again, "hb/v1/u/bob/down")] == [("alice", True)]  # but it relearns them
+    gone = send(st, "hb/v1/u/bob/state", b'{"on":false}', now=1300)  # the LWT
+    assert [(m["uid"], m["on"], m["since"]) for m in only(gone, "hb/v1/u/alice/down")] == [("bob", False, 1300)]

@@ -224,12 +224,47 @@ relayed state/tele. Boot showed the `reset` wake and BT modem sleep on the main 
 SHA) was found by the new coredump check and erased.
 
 ### D8 Updates from the cloud (user request 2026-11-26)
-- [ ] O1 App self-update: the server hosts signed APKs (version + sha256 in an endpoint); the app checks on start and
+- [x] O1 App self-update (2026-11-30, 0.2.0): on open the app reads `/fw/app.json`, offers a newer versionCode in a
+  snackbar, streams the APK over the pinned TLS into a PackageInstaller session (SHA-256 checked), Android confirms.
+  Publish: bump versionCode, `gradlew :app:assembleDebug`, `python -I android/publish_apk.py`. On-device install path
+  untested until 0.3.0 is published. Was: the server hosts signed APKs (version + sha256 in an endpoint); the app checks on start and
   daily, downloads, verifies, and installs through PackageInstaller (REQUEST_INSTALL_PACKAGES, a user confirm each time)
 - [ ] O2 Beacon OTA over BLE from the app (with M7): the app fetches the image named by the signed `fw` config block,
   checks its sha256 and streams it over the BLE link in chunks with acks; the beacon writes the passive slot, verifies
   the signature, reboots, self-tests, marks valid (rollback otherwise). WiFi HTTPS OTA stays the default path
 - [ ] O3 Release flow: one command publishes a new app or firmware to the server (admin), so both update from the cloud
+
+### D9 Firmware on hardware (HIL run 2026-11-27, `fw/test/bench/hil.py`, beacon COM6 + phone adb + live server)
+Run: `serial_log.py COM6 <s> reboot > hil.log` in the background, then `hil.py hil.log fw/build <steps>`. Evidence per check
+is a beacon log line (`play fx N` added for this), the router DB, the broker log or an MQTT receipt.
+- [x] boot: banner, runs the image just built (ELF SHA256), signed config, no core dump
+- [x] link: MQTT over TLS; router sees it live
+- [x] near: BLE through the phone, state near (after the reflash: blocked, phone off adb)
+- [x] own glow over BLE and over WiFi (a phone heart glows its own beacon)
+- [x] deliver over BLE and over WiFi: the other member's heart/sorry played and receipted shown
+- [x] kinds: annoy, custom (rgb, breath), together each play and are receipted
+- [x] Bluetooth off: WiFi in 67 s (away grace 60 s), state away; Bluetooth on: back to near
+- [x] cfg: a settings change and its restore reach the beacon (cfg 18, 19)
+- [x] sleep + hourly check-in (bench build, 2 min): sleep reported with the real wake, deep sleep, check-in at 118 s
+  reaches the broker, a heart queued while asleep plays at the check-in (user: fine at night), sleeps on, awake at
+  the start. Not at night on BLE: config changes made outside the app reach a NEAR beacon only when its WiFi returns
+- [x] doze: phone forced idle 13 min from NEAR: the app kept BLE and MQTT up, hearts still arrived (no WiFi handback
+  was needed); near and own glow re-verified on the production build
+- [x] manual, on battery: a button tap sent a heart (router event from HB-756268 at 17:45:22); a button press woke it
+  from a schedule sleep (tele rst `deepsleep`, up_s 3), it took the restored config and stayed awake past the 5 min grace
+- [x] USB unplugged: replug/unplug did not reset it; on battery with no console host it stayed near and delivered
+  (uptime 8228 s across the unplug). A full unattended hour is still worth a look tomorrow (tele up_s keeps rising)
+- [x] office hours near the phone: stays up on BLE all day, never sleeps (user requirement; host test pins it)
+- [ ] follow-up: the app pushes the newest cfg over BLE when the beacon's `tele` cfg is older than the server's
+
+### D10 Phone-only use, tap help, location (2026-11-30, app 0.3.0 published, server deployed from the working tree)
+- [x] Without a beacon the app sends and receives (it always did); the gesture key and "Tap the heart" tip now show too
+- [x] Location sharing, user's choices: server only, 50 m, on for both by default, background every 10 min. Latest fix
+  per user only (`loc`), meetings in `close_log`, a "Share location" switch in App settings (off = server forgets).
+  Not yet seen on a phone: the permission prompts and the first fixes (check `close_log` after both phones update)
+- [x] 0.4.0 (2026-12-01): partner online line under the title (`peer`, router -> phone, 24 types), and the background
+  service now runs whenever signed in (remote-messaging FGS type; it used to need a paired beacon, so a phone without
+  one got no hearts with the app closed); battery exemption asked on app open. Not yet seen on a phone
 
 ### D7 Hardware (M9, the user's call: "no hardware change for now")
 - [x] Rev B pin map in firmware (2026-11-26, user approved the reviewer's table): Kconfig `HB_HW` A/B, `sdkconfig.revb`,

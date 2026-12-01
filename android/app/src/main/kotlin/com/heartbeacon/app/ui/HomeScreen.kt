@@ -2,6 +2,11 @@
 
 package com.heartbeacon.app.ui
 
+import com.heartbeacon.app.data.Peer
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -62,6 +67,7 @@ import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.heartbeacon.app.data.AppRelease
 import com.heartbeacon.app.data.Beacon
 import com.heartbeacon.app.data.DeviceSettings
 import com.heartbeacon.app.data.Event
@@ -69,17 +75,19 @@ import com.heartbeacon.app.data.HeartRepo
 import com.heartbeacon.app.data.Mark
 import com.heartbeacon.app.data.Mood
 import com.heartbeacon.app.data.Presence
+import com.heartbeacon.app.data.Updater
 import com.heartbeacon.app.ui.heart.HeartStage
 import com.heartbeacon.app.ui.heart.Stage
 
 /** Something that did not go through, said plainly, with the way to try it again. */
-class Problem(val text: String, val retry: () -> Unit)
+class Problem(val text: String, val action: String = "Retry", val sticky: Boolean = false, val retry: () -> Unit)
 
-class HomeVm(private val repo: HeartRepo) : ViewModel() {
+class HomeVm(private val repo: HeartRepo, private val updater: Updater? = null) : ViewModel() {
     val beacon = repo.beacon
     val events = repo.events
     val server = repo.server
     val settings = repo.settings
+    val peers = repo.peers
     var problem by mutableStateOf<Problem?>(null)
 
     fun send(m: Mood) = repo.send(m)
@@ -91,6 +99,23 @@ class HomeVm(private val repo: HeartRepo) : ViewModel() {
     }
     suspend fun join(ssid: String, psk: String) = repo.joinWifi(ssid, psk)
     fun remove() = repo.remove()
+
+    init {
+        offerUpdate()
+    }
+
+    /** A newer app on the home server: offer it once per launch (D8 O1). */
+    private fun offerUpdate() {
+        val u = updater ?: return
+        viewModelScope.launch {
+            val r = u.check() ?: return@launch
+            problem = Problem("Version ${r.name} of the app is ready.", "Install", sticky = true) { install(u, r) }
+        }
+    }
+
+    private fun install(u: Updater, r: AppRelease) {
+        viewModelScope.launch { u.install(r)?.let { problem = Problem(it, "Install", sticky = true) { install(u, r) } } }
+    }
 }
 
 /** Home: your beacon's twin on its stage, the recent moods right under it, then its settings. */
@@ -98,6 +123,7 @@ class HomeVm(private val repo: HeartRepo) : ViewModel() {
 fun HomeScreen(vm: HomeVm, onAdd: () -> Unit, onSettings: () -> Unit) {
     var preview by remember { mutableStateOf<Int?>(null) }  // review U1: live brightness while dragging
     val beacon by vm.beacon.collectAsStateWithLifecycle()
+    val peers by vm.peers.collectAsStateWithLifecycle()
     val events by vm.events.collectAsStateWithLifecycle()
     val server by vm.server.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -107,7 +133,8 @@ fun HomeScreen(vm: HomeVm, onAdd: () -> Unit, onSettings: () -> Unit) {
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(vm.problem) {
         val p = vm.problem ?: return@LaunchedEffect
-        val r = snack.showSnackbar(p.text, actionLabel = "Retry", withDismissAction = true, duration = SnackbarDuration.Long)
+        val r = snack.showSnackbar(p.text, actionLabel = p.action, withDismissAction = true,
+            duration = if (p.sticky) SnackbarDuration.Indefinite else SnackbarDuration.Long)
         vm.problem = null
         if (r == SnackbarResult.ActionPerformed) p.retry()
     }
@@ -142,7 +169,7 @@ fun HomeScreen(vm: HomeVm, onAdd: () -> Unit, onSettings: () -> Unit) {
                         .fillMaxWidth()
                         .height(stageHeight)
                         .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
-                ) { StageBar(title, beacon?.did, onSettings) }
+                ) { StageBar(title, beacon?.did, peers, fmt, onSettings) }
             }
             item { SectionTitle("Recent") }
             if (events.isEmpty()) {
@@ -210,7 +237,7 @@ private fun settingsNote(b: Beacon, fmt: Format): String? = when (val p = b.pres
 
 /** The stage's own bar: the beacon's name and did on the dark ground, app settings at the end. */
 @Composable
-private fun StageBar(title: String, did: String?, onSettings: () -> Unit) {
+private fun StageBar(title: String, did: String?, peers: List<Peer>, fmt: Format, onSettings: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = Space.xs, top = Space.s),
         verticalAlignment = Alignment.CenterVertically,
@@ -218,8 +245,22 @@ private fun StageBar(title: String, did: String?, onSettings: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.headlineMedium, color = Stage.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             did?.let { Text(it, style = MaterialTheme.typography.labelMedium.merge(Tabular), color = Stage.label) }
+            // User, 2026-11-30: both should know whether a heart arrives now or waits for the other app.
+            for (p in peers) PeerLine(p, fmt)
         }
         IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, contentDescription = "App settings", tint = Stage.text) }
+    }
+}
+
+@Composable
+private fun PeerLine(p: Peer, fmt: Format) {
+    val text = if (p.online) "${p.name}'s app is online"
+    else "${p.name}'s app is offline · ${fmt.ago(p.sinceMs, System.currentTimeMillis())} · hearts wait for it"
+    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (p.online) Stage.brass else Stage.pipOff))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = Stage.label, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     }
 }
 

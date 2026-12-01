@@ -26,8 +26,8 @@
       "reset",
       "streak",
       "presence",
-      "batt"
-    ],
+      "batt",
+    "peer"],
     "states": [
       "pairing",
       "near",
